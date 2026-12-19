@@ -31,7 +31,11 @@ namespace FactoryMultiplier
         }
 
         internal static ManualLogSource Log;
-        private static int walkspeed_tech;
+        private static GameHistoryData cachedHistory;
+        private static volatile bool techBaseDirty = true;
+        private static float baseWalkSpeed;
+        private static float baseMiningSpeedScale;
+        private static int baseTechSpeed;
         private static ConfigEntry<int> walkspeedMultiply;
         private static ConfigEntry<int> miningMultiply;
         private static ConfigEntry<int> smeltMultiply;
@@ -113,10 +117,13 @@ namespace FactoryMultiplier
                 Showwindow = false;
             }
 
-            if (GameMain.isRunning) 
+            if (GameMain.isRunning && GameMain.instance != null && !GameMain.instance.isMenuDemo && GameMain.data != null)
             {
                 UpdateDirectWalkSpeed();
-                FactorySystemPatcher();
+                if (GameMain.data.factories != null)
+                {
+                    FactorySystemPatcher();
+                }
                 MiningSpeedScale_patch();
             }
                 
@@ -124,7 +131,7 @@ namespace FactoryMultiplier
 
         private void ToggleWindow()
         {
-            if (!GameMain.isRunning || GameMain.isPaused || GameMain.instance.isMenuDemo)
+            if (!GameMain.isRunning || GameMain.isPaused || GameMain.instance == null || GameMain.instance.isMenuDemo)
             {
                 Showwindow = false;
                 return;  //只有在游戏运行时才可以用快捷键唤出窗口
@@ -146,7 +153,7 @@ namespace FactoryMultiplier
             {
                 return defaultValue;
             }
-            if (int.TryParse(digits, out int value))
+            if (int.TryParse(digits, out int value) && value > 0)
             {
                 return value;
             }
@@ -413,6 +420,7 @@ namespace FactoryMultiplier
                 if (factory.factorySystem != null)
                 {
                     Assemblerpatch(factory.factorySystem,factory);
+                    Labpatch(factory.factorySystem, factory);
                 }
             }
         }   
@@ -461,113 +469,155 @@ namespace FactoryMultiplier
                         
                 }
         }
-        //矿物速度
-        private static void MiningSpeedScale_patch()
-            {
-                GameHistoryData history = GameMain.history;
-                for (int i = 4; i > 0; i--)
-                {
-                    if (history.techStates[3605].unlocked)
-                    {
-                        history.miningSpeedScale = ((float)(history.techStates[3606].curLevel - 1) / 10 + Configs.freeMode.miningSpeedScale) * miningMultiply.Value;
-                        break;
-                    }
-                    else if (!history.techStates[3601].unlocked)
-                    {
-                        history.miningSpeedScale = Configs.freeMode.miningSpeedScale * miningMultiply.Value;
-                        break;
-                    }
-                    else if (history.techStates[3600 + i].unlocked)
-                    {
-                        history.miningSpeedScale = ((float)i / 10 + Configs.freeMode.miningSpeedScale) * miningMultiply.Value;
-                        break;
-                    }
-                }
-            }
-
-        static class harmony_Patch
+        private static void Labpatch(FactorySystem factorySystem, PlanetFactory factory)
         {
-            //机甲速度
-            [HarmonyPrefix, HarmonyPatch(typeof(Player), "GameTick")]
-            private static void WalkSpeed_Tech()
+            for (int i = 1; i < factorySystem.labCursor; i++)
             {
-                GameHistoryData history = GameMain.history;
-                for (int i = 8; i > 0; i--)
+                if (factorySystem.labPool[i].id == i && !factorySystem.labPool[i].researchMode)
                 {
-                    if (!history.techStates[2201].unlocked)
+                    int entityId = factorySystem.labPool[i].entityId;
+                    if (entityId > 0 && factorySystem.labPool[i].recipeId > 0)
                     {
-                        walkspeed_tech = 0;
-                        break;
-                    }
-                    else if (history.techStates[2200 + i].unlocked)
-                    {
-                        walkspeed_tech = i;
-                        break;
-                    }
-                }
-            }
-
-            [HarmonyPrefix, HarmonyPatch(typeof(Mecha), "GameTick")]
-            private static void WalkSpeed_patch(ref Mecha __instance)
-            {
-                if (!Speed_set.Value)
-                {
-                    if (walkspeed_tech == 0)
-                    {
-                        __instance.walkSpeed = Configs.freeMode.mechaWalkSpeed * walkspeedMultiply.Value;
-                    }
-                    else if (walkspeed_tech >= 7)
-                    {
-                        __instance.walkSpeed = (Configs.freeMode.mechaWalkSpeed + (walkspeed_tech - 6) * 2 + 6) * walkspeedMultiply.Value;
-                    }
-                    else if (walkspeed_tech < 7)
-                    {
-                        __instance.walkSpeed = (Configs.freeMode.mechaWalkSpeed + walkspeed_tech) * walkspeedMultiply.Value;
-                    }
-                }
-            }
-
-
-            //研究站生产
-            [HarmonyPrefix, HarmonyPatch(typeof(LabComponent), "InternalUpdateAssemble")]
-            private static void Lab_patch(ref LabComponent __instance)
-            {
-                ItemProto LabProto = LDB.items.Select(2901);
-                if (!__instance.researchMode)
-                {
-                    if (__instance.recipeId > 0)
-                    {
-                        RecipeProto labRecipe = LDB.recipes.Select(__instance.recipeId);
+                        RecipeProto labRecipe = LDB.recipes.Select(factorySystem.labPool[i].recipeId);
                         if (labRecipe != null && labRecipe.Type == ERecipeType.Research)
                         {
-                            __instance.speed = LabProto.prefabDesc.labAssembleSpeed * labMultiply.Value;
+                            ItemProto labProto = LDB.items.Select((int)factory.entityPool[entityId].protoId);
+                            if (labProto != null && labProto.prefabDesc != null)
+                            {
+                                factorySystem.labPool[i].speed = labProto.prefabDesc.labAssembleSpeed * labMultiply.Value;
+                            }
                         }
                     }
                 }
             }
+        }
+        private static bool EnsureTechBaseValues(GameHistoryData history)
+        {
+            if (history?.techStates == null || LDB.techs == null)
+            {
+                return false;
+            }
+            if (cachedHistory == history && !techBaseDirty)
+            {
+                return true;
+            }
+
+            float walkSpeed = Configs.freeMode.mechaWalkSpeed;
+            float miningSpeed = Configs.freeMode.miningSpeedScale;
+            int techSpeed = Configs.freeMode.techSpeed;
+
+            TechProto[] techs = LDB.techs.dataArray;
+            history.techLock.EnterRead();
+            try
+            {
+                if (techs != null)
+                {
+                    for (int i = 0; i < techs.Length; i++)
+                    {
+                        TechProto tech = techs[i];
+                        if (tech == null || tech.UnlockFunctions == null || tech.UnlockValues == null)
+                        {
+                            continue;
+                        }
+                        if (!history.techStates.TryGetValue(tech.ID, out TechState state))
+                        {
+                            continue;
+                        }
+                        int completedLevels = state.unlocked
+                            ? Math.Max(1, state.maxLevel - tech.Level + 1)
+                            : Math.Max(0, state.curLevel - tech.Level);
+                        if (completedLevels <= 0)
+                        {
+                            continue;
+                        }
+                        int count = Math.Min(tech.UnlockFunctions.Length, tech.UnlockValues.Length);
+                        for (int j = 0; j < count; j++)
+                        {
+                            int func = tech.UnlockFunctions[j];
+                            double value = tech.UnlockValues[j];
+                            switch (func)
+                            {
+                                case 3:
+                                    walkSpeed += (float)value * completedLevels;
+                                    break;
+                                case 21:
+                                    miningSpeed += (float)value * completedLevels;
+                                    miningSpeed = Mathf.Round(miningSpeed * 1000f) / 1000f;
+                                    break;
+                                case 22:
+                                    int delta = (int)((value > 0.0) ? (value + 0.5) : (value - 0.5));
+                                    techSpeed += delta * completedLevels;
+                                    break;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                history.techLock.ExitRead();
+            }
+
+            baseWalkSpeed = walkSpeed;
+            baseMiningSpeedScale = miningSpeed;
+            baseTechSpeed = techSpeed;
+            cachedHistory = history;
+            techBaseDirty = false;
+            return true;
+        }
+        //矿物速度
+        private static void MiningSpeedScale_patch()
+        {
+            GameHistoryData history = GameMain.history;
+            if (EnsureTechBaseValues(history))
+            {
+                history.miningSpeedScale = baseMiningSpeedScale * miningMultiply.Value;
+            }
+        }
+
+        static class harmony_Patch
+        {
+            //科技状态变更时刷新基础值缓存
+            [HarmonyPostfix, HarmonyPatch(typeof(GameHistoryData), "NotifyTechUnlock")]
+            private static void OnTechUnlocked()
+            {
+                techBaseDirty = true;
+            }
+
+            [HarmonyPostfix, HarmonyPatch(typeof(GameHistoryData), "SetForNewGame")]
+            private static void OnNewGame()
+            {
+                techBaseDirty = true;
+            }
+
+            [HarmonyPostfix, HarmonyPatch(typeof(GameHistoryData), "Import")]
+            private static void OnImportHistory(bool isPreview)
+            {
+                if (!isPreview)
+                {
+                    techBaseDirty = true;
+                }
+            }
+
+            //机甲速度
+            [HarmonyPrefix, HarmonyPatch(typeof(Mecha), "GameTick")]
+            private static void WalkSpeed_patch(ref Mecha __instance)
+            {
+                if (!Speed_set.Value && EnsureTechBaseValues(GameMain.history))
+                {
+                    __instance.walkSpeed = baseWalkSpeed * walkspeedMultiply.Value;
+                }
+            }
+
 
             //科技研究速率
             [HarmonyPrefix, HarmonyPatch(typeof(MechaLab), "GameTick")]
             private static void Techspeed_patch(MechaLab __instance)
             {
                 GameHistoryData history = GameMain.history;
-                for (int i = 2; i > 0; i--)
+                if (EnsureTechBaseValues(history))
                 {
-                    if (history.techStates[3903].unlocked)
-                    {
-                        history.techSpeed = history.techStates[3904].curLevel * labMultiply.Value;
-                        break;
-                    }
-                    else if (!history.techStates[3901].unlocked)
-                    {
-                        history.techSpeed = Configs.freeMode.techSpeed * labMultiply.Value;
-                        break;
-                    }
-                    else if (history.techStates[3900 + i].unlocked)
-                    {
-                        history.techSpeed = (i + Configs.freeMode.techSpeed) * labMultiply.Value;
-                        break;
-                    }
+                    history.techSpeed = baseTechSpeed * labMultiply.Value;
                 }
             }
 
@@ -583,8 +633,9 @@ namespace FactoryMultiplier
             private static void Ejector_patch(ref EjectorComponent __instance)
             {
                 ItemProto Ejector = LDB.items.Select(2311);
-                __instance.chargeSpend = Ejector.prefabDesc.ejectorChargeFrame * 10000 / ejectorMultiply.Value;
-                __instance.coldSpend = Ejector.prefabDesc.ejectorColdFrame * 10000 / ejectorMultiply.Value;
+                int multiple = Math.Max(1, ejectorMultiply.Value);
+                __instance.chargeSpend = Math.Max(1, Ejector.prefabDesc.ejectorChargeFrame * 10000 / multiple);
+                __instance.coldSpend = Math.Max(1, Ejector.prefabDesc.ejectorColdFrame * 10000 / multiple);
             }
 
             //发射井
@@ -592,8 +643,9 @@ namespace FactoryMultiplier
             private static void Silo_patch(ref SiloComponent __instance)
             {
                 ItemProto Silo = LDB.items.Select(2312);
-                __instance.chargeSpend = Silo.prefabDesc.siloChargeFrame * 10000 / siloMultiply.Value;
-                __instance.coldSpend = Silo.prefabDesc.siloColdFrame * 10000 / siloMultiply.Value;
+                int multiple = Math.Max(1, siloMultiply.Value);
+                __instance.chargeSpend = Math.Max(1, Silo.prefabDesc.siloChargeFrame * 10000 / multiple);
+                __instance.coldSpend = Math.Max(1, Silo.prefabDesc.siloColdFrame * 10000 / multiple);
             }
 
             //射线接受站
@@ -603,7 +655,7 @@ namespace FactoryMultiplier
                 ItemProto Gamma = LDB.items.Select(2208);
                 if (__instance.gamma)
                 {
-                    __instance.genEnergyPerTick = gammaMultiply.Value * Gamma.prefabDesc.genEnergyPerTick;
+                    __instance.genEnergyPerTick = Math.Max(1, gammaMultiply.Value) * Gamma.prefabDesc.genEnergyPerTick;
                 }
             }
 

@@ -15,7 +15,6 @@ namespace FactoryMultiplier
         private RectTransform contentRoot;
         private Text bodyTextTemplate;
         private Text hotkeyText;
-        private Text statusText;
         private UIToggle walkSpeedToggle;
 
         public FactoryMultiplierWindow(FactoryMultiplier owner)
@@ -46,7 +45,6 @@ namespace FactoryMultiplier
                 }
 
                 UICursor.forceShowCursor = true;
-                RefreshStatus();
                 RefreshWalkSpeedToggle();
             }
             else if (IsVisible)
@@ -68,7 +66,6 @@ namespace FactoryMultiplier
             contentRoot = null;
             bodyTextTemplate = null;
             hotkeyText = null;
-            statusText = null;
             walkSpeedToggle = null;
             inputFields.Clear();
         }
@@ -124,7 +121,7 @@ namespace FactoryMultiplier
                 rootRect.localScale = Vector3.one;
             }
 
-            shellWindow.windowTrans.sizeDelta = new Vector2(900f, 640f);
+            shellWindow.windowTrans.sizeDelta = new Vector2(900f, 550f);
             bodyTextTemplate = uiRoot.optionWindow.copyMsg;
             if (bodyTextTemplate == null)
             {
@@ -149,6 +146,17 @@ namespace FactoryMultiplier
             {
                 shellWindow.deliveryPanel.gameObject.SetActive(false);
             }
+
+            if (shellWindow.uiAssemblerStorage != null)
+            {
+                shellWindow.uiAssemblerStorage.gameObject.SetActive(false);
+            }
+
+            if (shellWindow.checklistMenuBtn != null)
+            {
+                shellWindow.checklistMenuBtn.gameObject.SetActive(false);
+                HideTopRightContainer(shellWindow.checklistMenuBtn.transform);
+            }
         }
 
         private void HideTemplateTextAndButtons()
@@ -170,6 +178,7 @@ namespace FactoryMultiplier
                 if (uiButton != null && hiddenObjects.Add(uiButton.gameObject))
                 {
                     uiButton.gameObject.SetActive(false);
+                    HideTopRightContainer(uiButton.transform);
                 }
             }
 
@@ -179,7 +188,22 @@ namespace FactoryMultiplier
                 if (button != null && hiddenObjects.Add(button.gameObject))
                 {
                     button.gameObject.SetActive(false);
+                    HideTopRightContainer(button.transform);
                 }
+            }
+        }
+
+        private void HideTopRightContainer(Transform child)
+        {
+            Transform current = child != null ? child.parent : null;
+            while (current != null && current != shellWindow.windowTrans)
+            {
+                RectTransform rect = current as RectTransform;
+                if (rect != null && rect.anchorMin.x >= 0.5f && rect.anchorMin.y >= 0.5f)
+                {
+                    current.gameObject.SetActive(false);
+                }
+                current = current.parent;
             }
         }
 
@@ -222,7 +246,7 @@ namespace FactoryMultiplier
         private void CreateContent(UIRoot uiRoot)
         {
             contentRoot = CreateRect("FactoryMultiplierContent", shellWindow.windowTrans, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f));
-            contentRoot.offsetMin = new Vector2(28f, 18f);
+            contentRoot.offsetMin = new Vector2(28f, 26f);
             contentRoot.offsetMax = new Vector2(-28f, -54f);
 
             CreateText("WindowTitle", contentRoot, shellWindow.titleText, 20, 18f, 4f, 300f, 26f, TextAnchor.MiddleLeft, shellWindow.titleText.color).text = owner.GetWindowTitle();
@@ -246,17 +270,6 @@ namespace FactoryMultiplier
             CreateFieldRow(rightPanel, FactoryMultiplier.MultiplierField.Mining, 292f);
             CreateFieldRow(rightPanel, FactoryMultiplier.MultiplierField.WalkSpeed, 350f);
             CreateWalkSpeedToggle(rightPanel, 394f, uiRoot);
-
-            RectTransform statusPanel = CreateRect("StatusPanel", contentRoot, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
-            statusPanel.anchoredPosition = new Vector2(0f, -486f);
-            statusPanel.sizeDelta = new Vector2(828f, 74f);
-            Image statusBg = statusPanel.gameObject.AddComponent<Image>();
-            statusBg.color = new Color(0.12f, 0.16f, 0.22f, 0.68f);
-
-            statusText = CreateText("StatusText", statusPanel, bodyTextTemplate, 16, 18, 16, 792, 42, TextAnchor.UpperLeft, bodyTextTemplate.color);
-            statusText.horizontalOverflow = HorizontalWrapMode.Wrap;
-            statusText.verticalOverflow = VerticalWrapMode.Truncate;
-            statusText.text = owner.GetStatusText();
         }
 
         private RectTransform CreateSectionPanel(string name, Vector2 anchoredPosition, Vector2 size, string title)
@@ -305,7 +318,6 @@ namespace FactoryMultiplier
                 owner.SetFieldValue(field, inputField.inputField.text);
                 owner.ApplyField(field);
                 RefreshField(field);
-                RefreshStatus();
                 RefreshWalkSpeedToggle();
             });
         }
@@ -384,7 +396,6 @@ namespace FactoryMultiplier
         {
             RefreshAllFields();
             RefreshWalkSpeedToggle();
-            RefreshStatus();
             if (hotkeyText != null)
             {
                 hotkeyText.text = owner.GetHotkeyHint();
@@ -411,7 +422,6 @@ namespace FactoryMultiplier
         private void OnWalkSpeedToggleChanged(bool isOn)
         {
             owner.DirectWalkSpeedMode = isOn;
-            RefreshStatus();
         }
 
         private void RefreshAllFields()
@@ -434,14 +444,6 @@ namespace FactoryMultiplier
             {
                 inputField.inputField.text = value;
                 inputField.inputField.ForceLabelUpdate();
-            }
-        }
-
-        private void RefreshStatus()
-        {
-            if (statusText != null)
-            {
-                statusText.text = owner.GetStatusText();
             }
         }
 
